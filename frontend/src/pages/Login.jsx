@@ -197,7 +197,7 @@ export default function Login() {
                                         </div>
                                         <input
                                             type="email"
-                                            placeholder="admin@mibot.com"
+                                            placeholder="Enter your email"
                                             autoComplete="email"
                                             value={email}
                                             onChange={e => setEmail(e.target.value)}
