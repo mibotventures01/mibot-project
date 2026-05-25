@@ -39,7 +39,7 @@ export default function DashboardLayout() {
 
   const menuItems = [
     { icon: LayoutDashboard, label: 'Control Room', path: '/' },
-    { icon: MapPin, label: 'Locations', path: '/locations' },
+    // { icon: MapPin, label: 'Locations', path: '/locations' },
     { icon: Package, label: 'Robot Inventory', path: '/inventory' },
     // FIX: Point this to a page where the user MUST pick a robot, or just '/telemetry'
     // { icon: Activity, label: 'Live Telemetry', path: '/telemetry' },

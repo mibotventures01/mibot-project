@@ -1,9 +1,9 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import api from '../api/axios';
 import {
     Cpu, ArrowLeft, Loader2,
     ShieldAlert, Zap, Trash2,
-    Activity, BrainCircuit, Box
+    Activity, BrainCircuit, Box, AlertTriangle
 } from 'lucide-react';
 
 const AnomalyAllocation = ({ client, onBack }) => {
@@ -28,7 +28,6 @@ const AnomalyAllocation = ({ client, onBack }) => {
 
             setClientRobots(robotRes.data.assignments || []);
             setAiModels(modelRes.data || []);
-            // This is the array that populates your table
             setActiveLinks(allocRes.data || []);
         } catch (err) {
             console.error("Sync Error:", err);
@@ -38,6 +37,17 @@ const AnomalyAllocation = ({ client, onBack }) => {
     }, [client?.id]);
 
     useEffect(() => { fetchSyncData(); }, [fetchSyncData]);
+
+    // ── DYNAMIC DROPDOWN FILTER LAYER ────────────────────────────────────────
+    // Compares fleet assignments against active allocations and extracts ONLY completely idle nodes.
+    const availableRobots = useMemo(() => {
+        return clientRobots.filter(assignment => {
+            const isRobotLinked = activeLinks.some(
+                link => link.robot_id === assignment.robot.robot_id
+            );
+            return !isRobotLinked;
+        });
+    }, [clientRobots, activeLinks]);
 
     const handleLinkAI = async (e) => {
         e.preventDefault();
@@ -53,14 +63,18 @@ const AnomalyAllocation = ({ client, onBack }) => {
             setSelectedModel("");
             fetchSyncData();
         } catch (err) {
-            alert("Deployment Error: Model may already be active.");
+            if (err.response?.status === 400) {
+                alert(`Deployment Error: ${err.response.data.detail}`);
+            } else {
+                alert("Deployment Error: Model allocation initialization rejected.");
+            }
         } finally {
             setLoading(false);
         }
     };
 
     const handleSeverLink = async (id) => {
-        if (!window.confirm("Sever AI connection?")) return;
+        if (!window.confirm("Sever AI connection? This will safely stop running scripts on edge hardware.")) return;
         try {
             await api.delete(`/api/anomalies/allocations/${id}`);
             fetchSyncData();
@@ -89,22 +103,27 @@ const AnomalyAllocation = ({ client, onBack }) => {
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-                {/* Control Panel */}
-                <div className="lg:col-span-4 bg-slate-900 rounded-[2.5rem] p-8 text-white shadow-2xl">
+                {/* Control Panel Forms */}
+                <div className="lg:col-span-4 bg-slate-900 rounded-[2.5rem] p-8 text-white shadow-2xl h-fit">
                     <form onSubmit={handleLinkAI} className="space-y-8">
                         <div>
-                            <label className="text-[9px] font-black text-slate-500 uppercase tracking-widest mb-3 block">Hardware Target</label>
+                            <label className="text-[9px] font-black text-slate-500 uppercase tracking-widest mb-3 block">Hardware Target Platform</label>
                             <div className="relative">
                                 <Cpu className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500" size={16} />
                                 <select
                                     value={selectedRobot}
                                     onChange={(e) => setSelectedRobot(e.target.value)}
-                                    className="w-full bg-slate-800/50 border border-slate-700/50 rounded-2xl pl-12 pr-5 py-4 text-xs font-bold outline-none focus:ring-2 focus:ring-indigo-500 appearance-none text-white"
+                                    className="w-full bg-slate-800/50 border border-slate-700/50 rounded-2xl pl-12 pr-5 py-4 text-xs font-bold outline-none focus:ring-2 focus:ring-indigo-500 appearance-none text-white cursor-pointer disabled:opacity-40"
                                     required
+                                    disabled={availableRobots.length === 0}
                                 >
-                                    <option value="">Select Unit...</option>
-                                    {clientRobots.map(item => (
-                                        <option key={item.id} value={item.robot.robot_id}>
+                                    {availableRobots.length === 0 ? (
+                                        <option value="">No idle nodes available...</option>
+                                    ) : (
+                                        <option value="">Identify Available Unit...</option>
+                                    )}
+                                    {availableRobots.map(item => (
+                                        <option key={item.id} value={item.robot.robot_id} className="text-slate-900 bg-white font-bold">
                                             {item.robot.name} ({item.robot.robot_id})
                                         </option>
                                     ))}
@@ -113,49 +132,60 @@ const AnomalyAllocation = ({ client, onBack }) => {
                         </div>
 
                         <div>
-                            <label className="text-[9px] font-black text-slate-500 uppercase tracking-widest mb-3 block">AI Brain Model</label>
+                            <label className="text-[9px] font-black text-slate-500 uppercase tracking-widest mb-3 block">AI Architecture Core Module</label>
                             <div className="relative">
                                 <BrainCircuit className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500" size={16} />
                                 <select
                                     value={selectedModel}
                                     onChange={(e) => setSelectedModel(e.target.value)}
-                                    className="w-full bg-slate-800/50 border border-slate-700/50 rounded-2xl pl-12 pr-5 py-4 text-xs font-bold outline-none focus:ring-2 focus:ring-indigo-500 appearance-none text-white"
+                                    className="w-full bg-slate-800/50 border border-slate-700/50 rounded-2xl pl-12 pr-5 py-4 text-xs font-bold outline-none focus:ring-2 focus:ring-indigo-500 appearance-none text-white cursor-pointer"
                                     required
                                 >
-                                    <option value="">Select YOLO Model...</option>
+                                    <option value="">Select Target Core Module...</option>
                                     {aiModels.map(m => (
-                                        <option key={m.id} value={m.id}>{m.name} v{m.version}</option>
+                                        <option key={m.id} value={m.id} className="text-slate-900 bg-white font-bold">{m.name} v{m.version}</option>
                                     ))}
                                 </select>
                             </div>
                         </div>
 
+                        {/* Interactive Warning banner block if allocations are maxed out */}
+                        {availableRobots.length === 0 && clientRobots.length > 0 && (
+                            <div className="bg-amber-500/10 border border-amber-500/20 rounded-2xl p-4 flex gap-3 items-start">
+                                <AlertTriangle className="text-amber-400 shrink-0 mt-0.5" size={15} />
+                                <p className="text-[11px] font-medium text-amber-200/80 leading-relaxed">
+                                    All deployed client hardware nodes are active. Sever an operational link from the right panel to reallocate running processing resources.
+                                </p>
+                            </div>
+                        )}
+
                         <button
                             type="submit"
-                            disabled={loading || !selectedRobot || !selectedModel}
-                            className={`w-full py-5 rounded-2xl font-black uppercase tracking-[0.2em] text-[10px] transition-all flex items-center justify-center gap-3 ${loading ? "bg-slate-800" : "bg-indigo-600 hover:bg-white hover:text-indigo-600 text-white"
-                                }`}
+                            disabled={loading || availableRobots.length === 0 || !selectedRobot || !selectedModel}
+                            className={`w-full py-5 rounded-2xl font-black uppercase tracking-[0.2em] text-[10px] transition-all flex items-center justify-center gap-3 ${
+                                loading || availableRobots.length === 0 ? "bg-slate-800 text-slate-600 cursor-not-allowed" : "bg-indigo-600 hover:bg-white hover:text-indigo-600 text-white active:scale-[0.99]"
+                            }`}
                         >
                             {loading ? <Loader2 size={16} className="animate-spin" /> : <ShieldAlert size={16} />}
-                            {loading ? "Authorizing..." : "Authorize Deployment"}
+                            {loading ? "Authorizing Pipeline..." : "Authorize Model Link"}
                         </button>
                     </form>
                 </div>
 
-                {/* Status Table */}
+                {/* Status Registry Table View */}
                 <div className="lg:col-span-8 bg-white border border-slate-100 rounded-[2.5rem] shadow-sm overflow-hidden flex flex-col">
                     <div className="p-8 border-b border-slate-50 flex justify-between items-center bg-slate-50/30">
-                        <h4 className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400">Active Deployments</h4>
+                        <h4 className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400">Active Pipeline Deployments</h4>
                         {syncing && <Loader2 size={14} className="animate-spin text-indigo-500" />}
                     </div>
                     <div className="overflow-x-auto">
                         <table className="w-full text-left">
                             <thead>
                                 <tr className="bg-slate-50/50">
-                                    <th className="px-8 py-5 text-[9px] font-black uppercase text-slate-400 tracking-[0.2em]">Hardware Unit</th>
-                                    <th className="px-8 py-5 text-[9px] font-black uppercase text-slate-400 tracking-[0.2em]">Neural Logic</th>
+                                    <th className="px-8 py-5 text-[9px] font-black uppercase text-slate-400 tracking-[0.2em]">Robot Name</th>
+                                    <th className="px-8 py-5 text-[9px] font-black uppercase text-slate-400 tracking-[0.2em]">Yolo Model</th>
                                     <th className="px-8 py-5 text-[9px] font-black uppercase text-slate-400 tracking-[0.2em]">Status</th>
-                                    <th className="px-8 py-5 text-right text-[9px] font-black uppercase text-slate-400 tracking-[0.2em]">Control</th>
+                                    <th className="px-8 py-5 text-right text-[9px] font-black uppercase text-slate-400 tracking-[0.2em]">Control Matrix</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-50">
@@ -163,7 +193,7 @@ const AnomalyAllocation = ({ client, onBack }) => {
                                     <tr>
                                         <td colSpan="4" className="py-32 text-center">
                                             <Box size={40} className="mx-auto text-slate-100 mb-4" />
-                                            <p className="text-[10px] font-black text-slate-300 uppercase tracking-[0.3em]">No Models Linked</p>
+                                            <p className="text-[10px] font-black text-slate-300 uppercase tracking-[0.3em]">No Active Hardware Overlays Linked</p>
                                         </td>
                                     </tr>
                                 ) : (
@@ -171,18 +201,17 @@ const AnomalyAllocation = ({ client, onBack }) => {
                                         <tr key={link.id} className="group hover:bg-slate-50/80 transition-all">
                                             <td className="px-8 py-6">
                                                 <div className="flex items-center gap-4">
-                                                    <div className="w-10 h-10 bg-slate-900 rounded-xl flex items-center justify-center text-white">
+                                                    <div className="w-10 h-10 bg-slate-900 rounded-xl flex items-center justify-center text-white shadow-sm">
                                                         <Activity size={16} />
                                                     </div>
                                                     <div>
                                                         <span className="block font-black text-xs uppercase text-slate-700 tracking-tight">
-                                                            {/* SOLUTION: If link.robot.name exists use it, otherwise check if robot exists in clientRobots */}
                                                             {link.robot?.name ||
                                                                 clientRobots.find(r => r.robot.robot_id === link.robot_id)?.robot.name ||
                                                                 "Active Unit"}
                                                         </span>
-                                                        <span className="text-[9px] font-bold text-slate-400 uppercase">
-                                                            ID: {link.robot_id}
+                                                        <span className="text-[9px] font-bold text-slate-400 uppercase tracking-tight block mt-0.5">
+                                                            Node Ref: {link.robot_id}
                                                         </span>
                                                     </div>
                                                 </div>
@@ -191,19 +220,19 @@ const AnomalyAllocation = ({ client, onBack }) => {
                                                 <div className="inline-flex items-center gap-2 bg-indigo-50 px-4 py-2 rounded-xl border border-indigo-100/50">
                                                     <BrainCircuit size={12} className="text-indigo-600" />
                                                     <span className="font-black text-[10px] text-indigo-700 uppercase tracking-tight">
-                                                        {link.model?.name || "YOLO Model"}
+                                                        {link.model?.name || "YOLO Model"} (v{link.model?.version || "1.0"})
                                                     </span>
                                                 </div>
                                             </td>
                                             <td className="px-8 py-6">
-                                                <span className="flex items-center gap-2.5 text-[9px] font-black uppercase text-emerald-500 bg-emerald-50 px-3 py-1.5 rounded-lg w-fit">
+                                                <span className="flex items-center gap-2 text-[9px] font-black uppercase text-emerald-500 bg-emerald-50 px-3 py-1.5 rounded-lg w-fit border border-emerald-100/50">
                                                     <div className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse" />
-                                                    Synced
+                                                    Core Sync Active
                                                 </span>
                                             </td>
                                             <td className="px-8 py-6 text-right">
-                                                <button onClick={() => handleSeverLink(link.id)} className="p-3 text-slate-300 hover:text-rose-500 transition-all">
-                                                    <Trash2 size={18} />
+                                                <button onClick={() => handleSeverLink(link.id)} className="p-2.5 text-slate-300 hover:text-rose-500 rounded-xl hover:bg-rose-50 transition-all">
+                                                    <Trash2 size={16} />
                                                 </button>
                                             </td>
                                         </tr>

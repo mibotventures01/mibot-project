@@ -3,7 +3,7 @@ import api from '../api/axios';
 import {
     Plus, Trash2, X, UploadCloud, Edit3,
     Search, Filter, Tag, Cpu, Package,
-    MoreHorizontal, ChevronDown, Calendar, Database
+    ChevronDown, Calendar, Database, FileCode, CheckCircle2, AlertCircle
 } from 'lucide-react';
 
 const AnomaliesPage = () => {
@@ -14,13 +14,13 @@ const AnomaliesPage = () => {
     const [isFilterOpen, setIsFilterOpen] = useState(false);
     const [editingModel, setEditingModel] = useState(null);
 
-    // Form States
+    // Form states
     const [name, setName] = useState("");
     const [version, setVersion] = useState("");
-    const [classLabels, setClassLabels] = useState("");
     const [tags, setTags] = useState([]);
     const [tagInput, setTagInput] = useState("");
     const [file, setFile] = useState(null);
+    const [scriptFile, setScriptFile] = useState(null);
 
     const fetchModels = async () => {
         try {
@@ -32,8 +32,6 @@ const AnomaliesPage = () => {
     };
 
     useEffect(() => { fetchModels(); }, []);
-
-    // ── Tag Handling Logic ───────────────────────────────────────────────────
 
     const handleTagInput = (e) => {
         if (e.key === ' ' || e.key === 'Enter') {
@@ -50,13 +48,10 @@ const AnomaliesPage = () => {
         setTags(tags.filter((_, index) => index !== indexToRemove));
     };
 
-    // Get unique tags for the filter dropdown
     const uniqueTags = useMemo(() => {
         const allTags = models.flatMap(m => m.tags ? m.tags.split(',') : []);
         return ["All", ...new Set(allTags)];
     }, [models]);
-
-    // ── Filtering Logic ──────────────────────────────────────────────────────
 
     const filteredModels = useMemo(() => {
         return models.filter(m => {
@@ -67,22 +62,21 @@ const AnomaliesPage = () => {
         });
     }, [models, searchTerm, selectedTag]);
 
-    // ── Form Actions ─────────────────────────────────────────────────────────
-
     const openModal = (model = null) => {
         if (model) {
             setEditingModel(model);
             setName(model.name);
             setVersion(model.version);
-            setClassLabels(model.class_labels || "");
             setTags(model.tags ? model.tags.split(',') : []);
+            setFile(null);
+            setScriptFile(null);
         } else {
             setEditingModel(null);
             setName("");
             setVersion("");
-            setClassLabels("");
             setTags([]);
             setFile(null);
+            setScriptFile(null);
         }
         setIsModalOpen(true);
     };
@@ -92,26 +86,30 @@ const AnomaliesPage = () => {
         const formData = new FormData();
         formData.append('name', name);
         formData.append('version', version);
-        formData.append('class_labels', classLabels);
         formData.append('tags', tags.join(','));
 
         if (file) formData.append('file', file);
+        if (scriptFile) formData.append('script_file', scriptFile);
 
         try {
             if (editingModel) {
                 await api.put(`/api/anomalies/models/${editingModel.id}`, formData);
             } else {
+                if (!file || !scriptFile) {
+                    alert("Initialization rejected: Both neural weights (.pt) and architecture scripts (.py) are required for new builds.");
+                    return;
+                }
                 await api.post('/api/anomalies/models/upload', formData);
             }
             fetchModels();
             setIsModalOpen(false);
         } catch (err) {
-            alert("Deployment failed. Check console.");
+            alert("Deployment pipeline synchronization failed. Review terminal matrix outputs.");
         }
     };
 
     const deleteModel = async (id) => {
-        if (!window.confirm("Purge this neural link?")) return;
+        if (!window.confirm("Purge this operational deployment cluster safely from standard routing arrays?")) return;
         try {
             await api.delete(`/api/anomalies/models/${id}`);
             fetchModels();
@@ -120,35 +118,34 @@ const AnomaliesPage = () => {
 
     return (
         <div className="p-8 bg-[#F8FAFC] min-h-screen font-sans text-slate-900">
-            {/* Header Section */}
+            {/* Header Platform */}
             <div className="flex justify-between items-start mb-8">
                 <div>
                     <h1 className="text-3xl font-black tracking-tight text-slate-900 mb-1">NEURAL REGISTRY</h1>
-                    <p className="text-slate-400 font-bold text-[10px] uppercase tracking-[0.2em]">Edge Model Versioning & Deployment</p>
+                    <p className="text-slate-400 font-bold text-[10px] uppercase tracking-[0.2em]">Edge Model Versioning & Deployment Matrix</p>
                 </div>
                 <button
                     onClick={() => openModal()}
-                    className="bg-indigo-600 hover:bg-black text-white px-5 py-3.5 rounded-xl flex items-center gap-3 transition-all shadow-lg shadow-indigo-100 group"
+                    className="bg-indigo-600 hover:bg-slate-900 text-white px-5 py-3.5 rounded-xl flex items-center gap-3 transition-all shadow-lg shadow-indigo-100 group"
                 >
                     <Plus size={18} className="group-hover:rotate-90 transition-transform" />
-                    <span className="font-black uppercase text-[10px] tracking-widest">Register New Core</span>
+                    <span className="font-black uppercase text-[10px] tracking-widest">Add Yolo & Script</span>
                 </button>
             </div>
 
-            {/* Control Bar */}
+            {/* Control Filtering Arrays */}
             <div className="flex flex-col md:flex-row gap-4 mb-6">
                 <div className="relative flex-1">
                     <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
                     <input
                         type="text"
-                        placeholder="Search models by name..."
+                        placeholder="Filter edge architecture arrays by tracking name..."
                         className="w-full bg-white border border-slate-200 rounded-xl py-3.5 pl-12 pr-6 text-xs font-bold outline-none focus:ring-2 ring-indigo-500/10 transition-all"
                         value={searchTerm}
                         onChange={(e) => setSearchTerm(e.target.value)}
                     />
                 </div>
 
-                {/* Tag Filter Dropdown */}
                 <div className="relative">
                     <button
                         onClick={() => setIsFilterOpen(!isFilterOpen)}
@@ -156,13 +153,13 @@ const AnomaliesPage = () => {
                     >
                         <div className="flex items-center gap-2">
                             <Filter size={14} className="text-indigo-500" />
-                            <span>{selectedTag === "All" ? "Filter Tags" : selectedTag}</span>
+                            <span>{selectedTag === "All" ? "Filter Core Tags" : selectedTag}</span>
                         </div>
                         <ChevronDown size={14} className={`transition-transform ${isFilterOpen ? 'rotate-180' : ''}`} />
                     </button>
 
                     {isFilterOpen && (
-                        <div className="absolute top-full right-0 mt-2 w-48 bg-white border border-slate-100 rounded-xl shadow-xl z-20 overflow-hidden animate-in fade-in slide-in-from-top-1">
+                        <div className="absolute top-full right-0 mt-2 w-48 bg-white border border-slate-200 rounded-xl shadow-xl z-20 overflow-hidden">
                             <div className="py-2">
                                 {uniqueTags.map((tag) => (
                                     <button
@@ -170,7 +167,7 @@ const AnomaliesPage = () => {
                                         onClick={() => { setSelectedTag(tag); setIsFilterOpen(false); }}
                                         className={`w-full text-left px-4 py-2.5 text-[10px] font-black uppercase tracking-widest hover:bg-indigo-50 transition-colors ${selectedTag === tag ? 'text-indigo-600 bg-indigo-50/50' : 'text-slate-500'}`}
                                     >
-                                        {tag === "All" ? "Clear Filters" : `#${tag}`}
+                                        {tag === "All" ? "Clear Pipeline Filters" : `#${tag}`}
                                     </button>
                                 ))}
                             </div>
@@ -179,16 +176,16 @@ const AnomaliesPage = () => {
                 </div>
             </div>
 
-            {/* Table/List View */}
+            {/* Main Deployment Registry Table */}
             <div className="bg-white rounded-[1.5rem] shadow-sm border border-slate-100 overflow-hidden">
                 <table className="w-full text-left border-collapse">
                     <thead>
                         <tr className="bg-slate-50/50 border-b border-slate-100">
-                            <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Model Info</th>
-                            <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Version</th>
-                            <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Classification Tags</th>
-                            <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Registered</th>
-                            <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">Actions</th>
+                            <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Model Processing Engine</th>
+                            <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Version Target</th>
+                            <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Operational Context Tags</th>
+                            <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Initialized timestamp</th>
+                            <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">System Configuration Actions</th>
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-50">
@@ -201,7 +198,9 @@ const AnomaliesPage = () => {
                                         </div>
                                         <div>
                                             <div className="text-sm font-black text-slate-900">{model.name}</div>
-                                            <div className="text-[10px] font-bold text-slate-400 uppercase tracking-tighter">{model.file_type} weight file</div>
+                                            <div className="text-[10px] font-bold text-slate-400 uppercase tracking-tighter">
+                                                {model.file_type ? model.file_type.toUpperCase() : 'Weights'} Engine Asset Core Bound
+                                            </div>
                                         </div>
                                     </div>
                                 </td>
@@ -214,7 +213,7 @@ const AnomaliesPage = () => {
                                     <div className="flex flex-wrap gap-1.5">
                                         {model.tags ? model.tags.split(',').map((tag, i) => (
                                             <span key={i} className="text-[9px] font-black text-indigo-500 uppercase">#{tag}</span>
-                                        )) : <span className="text-slate-300 text-[10px]">No Tags</span>}
+                                        )) : <span className="text-slate-300 text-[10px]">No Class Allocation Matrix Set</span>}
                                     </div>
                                 </td>
                                 <td className="px-6 py-5">
@@ -240,78 +239,110 @@ const AnomaliesPage = () => {
                 {filteredModels.length === 0 && (
                     <div className="p-20 text-center">
                         <Database className="mx-auto text-slate-200 mb-4" size={48} />
-                        <p className="text-xs font-black text-slate-400 uppercase tracking-[0.2em]">No neural cores found in registry</p>
+                        <p className="text-xs font-black text-slate-400 uppercase tracking-[0.2em]">No hardware architecture models registered in this array cluster</p>
                     </div>
                 )}
             </div>
 
-            {/* Modal */}
+            {/* High Fidelity Modular Control Panel Form (Register / Patch Matrix) */}
             {isModalOpen && (
-                <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-6">
-                    <div className="bg-white w-full max-w-xl rounded-[2rem] p-10 shadow-2xl relative">
-                        <button onClick={() => setIsModalOpen(false)} className="absolute top-8 right-8 text-slate-300 hover:text-black transition-colors">
-                            <X size={20} />
+                <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-md z-50 flex items-center justify-center p-4 overflow-y-auto">
+                    <div className="bg-white w-full max-w-2xl rounded-[2.5rem] p-10 shadow-2xl relative my-auto border border-slate-100">
+                        <button onClick={() => setIsModalOpen(false)} className="absolute top-8 right-8 text-slate-400 hover:text-slate-900 transition-colors p-1.5 hover:bg-slate-50 rounded-full">
+                            <X size={18} />
                         </button>
 
-                        <div className="mb-8">
-                            <h2 className="text-xl font-black tracking-tight text-slate-900 uppercase">
-                                {editingModel ? "Edit Configuration" : "Deploy New Core"}
+                        <div className="mb-6">
+                            <span className="text-[9px] font-black tracking-widest text-indigo-600 bg-indigo-50 px-3 py-1 rounded-full uppercase">
+                                {editingModel ? "Core Patch Configuration Panel" : "Fleet core initial deployment"}
+                            </span>
+                            <h2 className="text-2xl font-black tracking-tight text-slate-900 uppercase mt-2">
+                                {editingModel ? `Modify: ${editingModel.name}` : "Yolo Model"}
                             </h2>
-                            <div className="h-1 w-12 bg-indigo-500 mt-2 rounded-full" />
+                            <p className="text-xs font-bold text-slate-400 mt-1">Specify tracking fields, identity descriptors, and pipeline file execution modules.</p>
                         </div>
 
                         <form onSubmit={handleSubmit} className="space-y-5">
-                            <div className="grid grid-cols-2 gap-4">
+                            {/* Metadata input layout matrix blocks */}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div className="space-y-1.5">
-                                    <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-1">Core Name</label>
-                                    <input value={name} onChange={e => setName(e.target.value)} required
-                                        className="w-full bg-slate-50 border border-slate-100 rounded-xl px-4 py-3.5 text-xs font-bold outline-none focus:bg-white focus:ring-2 ring-indigo-500/10" />
+                                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider ml-1">Model Name</label>
+                                    <input value={name} onChange={e => setName(e.target.value)} required placeholder="e.g., L&T Safety Core"
+                                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-xs font-bold outline-none focus:bg-white focus:ring-2 ring-indigo-500/10 transition-all border-solid" />
                                 </div>
                                 <div className="space-y-1.5">
-                                    <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-1">Version ID</label>
-                                    <input value={version} onChange={e => setVersion(e.target.value)} required placeholder="1.0.0"
-                                        className="w-full bg-slate-50 border border-slate-100 rounded-xl px-4 py-3.5 text-xs font-bold outline-none focus:bg-white focus:ring-2 ring-indigo-500/10" />
+                                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider ml-1">Version</label>
+                                    <input value={version} onChange={e => setVersion(e.target.value)} required placeholder="e.g., 2.4.0-prod"
+                                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-xs font-bold outline-none focus:bg-white focus:ring-2 ring-indigo-500/10 transition-all border-solid" />
                                 </div>
                             </div>
 
+                            {/* Tags Configuration Interface Layout Wrapper */}
                             <div className="space-y-1.5">
-                                <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-1">Detection Logic (JSON labels)</label>
-                                <textarea value={classLabels} onChange={e => setClassLabels(e.target.value)}
-                                    placeholder="0: safety_vest, 1: helmet..."
-                                    className="w-full bg-slate-900 text-emerald-400 border-none rounded-xl px-4 py-4 text-[11px] font-mono h-20 outline-none" />
-                            </div>
-
-                            <div className="space-y-1.5">
-                                <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-1">Tags (Space to separate)</label>
-                                <div className="flex flex-wrap gap-2 bg-slate-50 border border-slate-100 p-2.5 rounded-xl min-h-[50px]">
+                                <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider ml-1">System Allocation Target Identification Tags (Space Separated)</label>
+                                <div className="flex flex-wrap gap-2 bg-slate-50 border border-slate-200 border-solid p-3 rounded-xl min-h-[52px] focus-within:bg-white focus-within:ring-2 ring-indigo-500/10 transition-all">
                                     {tags.map((tag, index) => (
-                                        <span key={index} className="bg-slate-200 text-slate-700 text-[9px] font-black uppercase px-2.5 py-1.5 rounded-md flex items-center gap-2">
-                                            {tag}
-                                            <X size={10} className="cursor-pointer" onClick={() => removeTag(index)} />
+                                        <span key={index} className="bg-slate-200 text-slate-700 text-[9px] font-black uppercase px-2.5 py-1 rounded-md flex items-center gap-1.5 border border-slate-300/30">
+                                            #{tag}
+                                            <X size={12} className="cursor-pointer text-slate-400 hover:text-slate-900" onClick={() => removeTag(index)} />
                                         </span>
                                     ))}
                                     <input
                                         value={tagInput}
                                         onChange={(e) => setTagInput(e.target.value)}
                                         onKeyDown={handleTagInput}
-                                        placeholder="Add tag..."
-                                        className="bg-transparent border-none outline-none text-[11px] font-bold flex-1"
+                                        placeholder={tags.length === 0 ? "Type parameter context and hit Space..." : "Add more context..."}
+                                        className="bg-transparent border-none outline-none text-xs font-bold flex-1 min-w-[120px]"
                                     />
                                 </div>
                             </div>
 
-                            {!editingModel && (
-                                <div className="border-2 border-dashed border-slate-100 rounded-2xl p-6 text-center relative hover:bg-indigo-50/30 transition-all group cursor-pointer">
-                                    <input type="file" className="absolute inset-0 opacity-0 cursor-pointer" onChange={e => setFile(e.target.files[0])} required />
-                                    <UploadCloud className="mx-auto text-slate-300 mb-2 group-hover:text-indigo-500" size={32} />
-                                    <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest">
-                                        {file ? file.name : "Drop weights file (.pt)"}
+                            {/* Info Banner if Updating Layer */}
+                            {editingModel && (
+                                <div className="bg-amber-50 border border-amber-200/60 rounded-xl p-3.5 flex items-start gap-3">
+                                    <AlertCircle className="text-amber-500 shrink-0 mt-0.5" size={16} />
+                                    <p className="text-[11px] font-bold text-amber-800 leading-relaxed">
+                                        <span className="font-black">Dynamic Overlay Mode:</span> Leave files empty if you don't want to change them. Uploading a new script or weight file replaces the current active assets on disk.
                                     </p>
                                 </div>
                             )}
 
-                            <button type="submit" className="w-full py-4 bg-indigo-600 text-white rounded-xl font-black uppercase tracking-widest hover:bg-black transition-all shadow-xl shadow-indigo-100">
-                                {editingModel ? "Update Fleet Core" : "Initialize Hardware Link"}
+                            {/* Flexible Binary Upload Management Grid Block Interfaces */}
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                {/* Architecture Python Pipeline Drop Zone System */}
+                                <div className="space-y-2">
+                                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider ml-1">AI Processing Logic Script File (.py)</label>
+                                    <div className={`border-2 border-dashed rounded-2xl p-5 text-center relative transition-all group cursor-pointer h-36 flex flex-col justify-center items-center ${scriptFile ? 'border-emerald-500 bg-emerald-50/20' : 'border-slate-200 hover:bg-slate-50'}`}>
+                                        <input type="file" accept=".py" className="absolute inset-0 opacity-0 cursor-pointer z-10" onChange={e => setScriptFile(e.target.files[0])} required={!editingModel} />
+                                        <FileCode className={`mb-2 transition-transform group-hover:scale-105 ${scriptFile ? 'text-emerald-500' : 'text-slate-400 group-hover:text-indigo-600'}`} size={28} />
+                                        <p className="text-[11px] font-black text-slate-700 max-w-[200px] truncate px-2">
+                                            {scriptFile ? scriptFile.name : "Select Orchestration Python Module"}
+                                        </p>
+                                        <p className="text-[9px] font-bold text-slate-400 uppercase mt-0.5 tracking-wider">
+                                            {scriptFile ? `${(scriptFile.size / 1024).toFixed(1)} KB Loaded` : "Upload logic configuration (.py)"}
+                                        </p>
+                                    </div>
+                                </div>
+
+                                {/* Neural Layer Binary Weight Profile Drop Zone System */}
+                                <div className="space-y-2">
+                                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider ml-1">Yolo Weights profile File (.pt)</label>
+                                    <div className={`border-2 border-dashed rounded-2xl p-5 text-center relative transition-all group cursor-pointer h-36 flex flex-col justify-center items-center ${file ? 'border-indigo-500 bg-indigo-50/20' : 'border-slate-200 hover:bg-slate-50'}`}>
+                                        <input type="file" accept=".pt" className="absolute inset-0 opacity-0 cursor-pointer z-10" onChange={e => setFile(e.target.files[0])} required={!editingModel} />
+                                        <UploadCloud className={`mb-2 transition-transform group-hover:scale-105 ${file ? 'text-indigo-500' : 'text-slate-400 group-hover:text-indigo-600'}`} size={28} />
+                                        <p className="text-[11px] font-black text-slate-700 max-w-[200px] truncate px-2">
+                                            {file ? file.name : "Select Network Weights Engine Layers"}
+                                        </p>
+                                        <p className="text-[9px] font-bold text-slate-400 uppercase mt-0.5 tracking-wider">
+                                            {file ? `${(file.size / (1024 * 1024)).toFixed(1)} MB Loaded` : "Upload network parameters weights (.pt)"}
+                                        </p>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Execution Synchronization Button Panel Component Module */}
+                            <button type="submit" className="w-full mt-2 py-4 bg-indigo-600 text-white rounded-xl font-black uppercase tracking-widest hover:bg-slate-900 transition-all shadow-xl shadow-indigo-100 active:scale-[0.99]">
+                                {editingModel ? "Synchronize and Deploy Layer Core Patches" : "Initialize Hardware Integration Array Core"}
                             </button>
                         </form>
                     </div>

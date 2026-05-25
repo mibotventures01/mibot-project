@@ -34,14 +34,15 @@ const LiveTelemetry = () => {
         addLog('SYS', `Connecting to ${robotId}…`);
 
         const connect = () => {
-            const ws = new WebSocket(`ws://127.0.0.1:8000/api/telemetry/ws/${robotId}`);
+            // FIXED: Standardized instance definition variable name to 'socket'
+            const socket = new WebSocket(`ws://${window.location.hostname}:5000/api/telemetry/ws/${robotId}`);
 
-            ws.onopen = () => {
+            socket.onopen = () => {
                 setConnected(true);
                 addLog('OK', 'Uplink established');
             };
 
-            ws.onmessage = (e) => {
+            socket.onmessage = (e) => {
                 try {
                     const data = JSON.parse(e.data);
                     if (!data.robot_id || data.robot_id === robotId) {
@@ -62,18 +63,18 @@ const LiveTelemetry = () => {
                 } catch { }
             };
 
-            ws.onclose = (e) => {
+            socket.onclose = (e) => {
                 setConnected(false);
                 addLog('WARN', `Link lost (${e.code}) — retry in 3s`);
                 reconnectRef.current = setTimeout(connect, 3000);
             };
 
-            ws.onerror = () => {
+            socket.onerror = () => {
                 addLog('ERR', 'Socket error');
-                ws.close();
+                socket.close();
             };
 
-            socketRef.current = ws;
+            socketRef.current = socket;
         };
 
         connect();
@@ -317,7 +318,6 @@ const LiveTelemetry = () => {
                                 <span className="text-xs font-normal text-gray-400 ml-1">{logs.length} entries</span>
                             </div>
                             <div className="flex items-center gap-4">
-
                                 <button onClick={() => setLogs([])}
                                     className="text-xs text-gray-300 hover:text-red-500 transition-colors font-medium">
                                     Clear
@@ -326,8 +326,7 @@ const LiveTelemetry = () => {
                         </div>
 
                         {/* Log entries */}
-                        <div className="flex-1 overflow-y-auto px-5 py-3 space-y-1.5"
-                        >
+                        <div className="flex-1 overflow-y-auto px-5 py-3 space-y-1.5">
                             {logs.length === 0 ? (
                                 <div className="h-full flex items-center justify-center text-sm text-gray-300">
                                     Waiting for telemetry…
@@ -350,7 +349,7 @@ const LiveTelemetry = () => {
                             })}
                         </div>
 
-                        {/* Footer */}
+                        {/* Log Footer status strip */}
                         <div className={`px-5 py-2.5 border-t rounded-b-xl flex items-center gap-2 text-xs font-medium
                             ${connected ? 'bg-green-50 border-green-100 text-green-600' : 'bg-red-50 border-red-100 text-red-500'}`}>
                             <div className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${connected ? 'bg-green-500 animate-pulse' : 'bg-red-400'}`} />

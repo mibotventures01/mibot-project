@@ -11,19 +11,21 @@ const Dashboard = () => {
     const wsMapRef = useRef({});
     const heartbeatRef = useRef({});
 
-    const subscribeToRobot = useCallback((robotId) => {
-        if (!robotId || wsMapRef.current[robotId]) return;
+    // Replace the subscribeToRobot in ControlRoom.jsx
+const subscribeToRobot = useCallback((robotId) => {
+    if (!robotId || wsMapRef.current[robotId]) return;
 
-        const ws = new WebSocket(`ws://127.0.0.1:8000/api/telemetry/ws/${robotId}`);
-
-        ws.onopen = () => console.log(`📡 WS: [${robotId}]`);
-
+    // Use a small delay to stagger handshake startup
+    setTimeout(() => {
+        const ws = new WebSocket(`ws://${window.location.hostname}:5000/api/telemetry/ws/${robotId}`);
+        
+        ws.onopen = () => console.log(`📡 WS: [${robotId}] Connection Established`);
+        
         ws.onmessage = (e) => {
             try {
                 const data = JSON.parse(e.data);
+                if (data.ping) return; // Ignore pings
                 const rid = (data?.robot_id || robotId).trim().toUpperCase();
-                heartbeatRef.current[rid] = Date.now();
-                // mergeTelemetry will inject the robot if it doesn't exist yet
                 mergeTelemetry(rid, {
                     battery: data.battery,
                     cams: data.cams,
@@ -33,16 +35,22 @@ const Dashboard = () => {
             } catch { }
         };
 
-        ws.onclose = () => { delete wsMapRef.current[robotId]; };
-        ws.onerror = () => ws.close();
+        ws.onclose = () => { 
+            delete wsMapRef.current[robotId]; 
+        };
+        
+        ws.onerror = (err) => {
+            console.error(`WebSocket Error [${robotId}]:`, err);
+            ws.close();
+        };
+        
         wsMapRef.current[robotId] = ws;
-    }, [mergeTelemetry]);
+    }, 100); // 100ms offset per robot
+}, [mergeTelemetry]);
 
     useEffect(() => {
-        // Subscribe to all robots currently in context
         robots.forEach(r => subscribeToRobot(r.id));
 
-        // Close sockets for robots no longer in context
         const activeIds = new Set(robots.map(r => r.id));
         Object.keys(wsMapRef.current).forEach(id => {
             if (!activeIds.has(id)) {
@@ -53,21 +61,18 @@ const Dashboard = () => {
         });
     }, [robots, subscribeToRobot]);
 
-    // On first mount, also open WS for ALL robots in DB
-    // This catches robots that are is_online=true but not yet triggering WS
     useEffect(() => {
         const bootstrap = async () => {
             try {
                 const res = await api.get('/api/robots/');
                 const data = res.data?.robots || (Array.isArray(res.data) ? res.data : []);
-
                 data.filter(r => r.is_online).forEach(r => subscribeToRobot(r.id));
             } catch (error) {
                 console.error("Bootstrap subscriber initialization error:", error);
             }
         };
         bootstrap();
-    }, []);
+    }, [subscribeToRobot]);
 
     useEffect(() => {
         return () => {
