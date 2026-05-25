@@ -20,7 +20,6 @@ from sqlalchemy.orm         import Session
 from pydantic               import BaseModel
 
 from app.database           import get_db
-# Correctly importing Client from models and safety classes from models_safety
 from app                    import models
 from app.models_safety      import SafetyOfficer, AlertLog, ClientEmailConfig
 
@@ -63,7 +62,7 @@ class EmailConfigIn(BaseModel):
 class EmailConfigOut(EmailConfigIn):
     id:        int
     client_id: int
-    smtp_pass: Optional[str] = None  # never return password
+    smtp_pass: Optional[str] = None  
     class Config:
         from_attributes = True
 
@@ -76,10 +75,11 @@ class ManualAlertRequest(BaseModel):
     description: str
     image_url:   Optional[str] = None
 
-# --- Add this to your Schemas section ---
 class ResolutionRequest(BaseModel):
     message: str
     image_base64: Optional[str] = None
+
+
 # ── Email config CRUD ─────────────────────────────────────────────────────────
 
 @router.get("/email-config/{client_id}", response_model=EmailConfigOut)
@@ -99,14 +99,14 @@ def save_email_config(data: EmailConfigIn, client_id: int, db: Session = Depends
     if cfg:
         for k, v in data.model_dump().items():
             if k == "smtp_pass" and not v:
-                continue  # don't wipe existing password if not provided
+                continue  
             setattr(cfg, k, v)
     else:
         cfg = ClientEmailConfig(client_id=client_id, **data.model_dump())
         db.add(cfg)
     db.commit()
     db.refresh(cfg)
-    cfg.smtp_pass = None  # never return password
+    cfg.smtp_pass = None  
     return cfg
 
 @router.post("/email-config/test/{client_id}")
@@ -115,8 +115,11 @@ async def test_email_config(client_id: int, test_recipient: str, db: Session = D
     cfg = db.query(ClientEmailConfig).filter(
         ClientEmailConfig.client_id == client_id
     ).first()
+    
     if not cfg or not cfg.smtp_host:
-        raise HTTPException(400, "Email not configured")
+        print(f"❌ DEBUG: No database config found for client ID {client_id}!")  
+        raise HTTPException(400, f"Email parameters not configured in DB for client {client_id}")
+        
     try:
         await _send_smtp(
             cfg=cfg,
@@ -128,7 +131,8 @@ async def test_email_config(client_id: int, test_recipient: str, db: Session = D
         )
         return {"status": "sent", "to": test_recipient}
     except Exception as e:
-        raise HTTPException(400, f"Email test failed: {e}")
+        print(f"❌ DEBUG SMTP CRASH: {str(e)}")  
+        raise HTTPException(400, f"SMTP Handshake Error: {str(e)}")
 
 
 # ── Safety officer CRUD ───────────────────────────────────────────────────────
@@ -172,7 +176,6 @@ def delete_officer(officer_id: int, db: Session = Depends(get_db)):
 # ── Alert logs ────────────────────────────────────────────────────────────────
 
 @router.get("/logs/{client_id}")
-# Changed default from 50 to 500
 def get_alert_logs(client_id: int, limit: int = 500, db: Session = Depends(get_db)):
     return db.query(AlertLog).filter(
         AlertLog.client_id == client_id
@@ -200,8 +203,6 @@ async def trigger_manual_alert(
         ClientEmailConfig.client_id == req.client_id
     ).first()
 
-    # FIX 1: Download image ONCE here (before background tasks) so all
-    # officers share the same bytes and the URL is still reachable.
     image_data = _fetch_image_bytes(req.image_url)
 
     dispatched = 0
@@ -239,7 +240,6 @@ async def auto_alert_on_anomaly(
     severity_order = {"Low": 1, "Medium": 2, "High": 3}
     req_level      = severity_order.get(severity, 1)
 
-    # FIX 1: Download image ONCE, share across all officers
     image_data = _fetch_image_bytes(image_url)
 
     for officer in officers:
@@ -257,32 +257,23 @@ async def auto_alert_on_anomaly(
 # ── Image download helper ─────────────────────────────────────────────────────
 
 def _fetch_image_bytes(image_url: Optional[str]) -> Optional[bytes]:
-    """
-    Consolidated image fetcher.
-    Handles:
-    1. Local paths: /mibot_assets/captures/file.jpg
-    2. Base64: data:image/jpeg;base64,...
-    3. Remote: http://...
-    """
     if not image_url:
         return None
 
     try:
-        # 1. Handle Local Files (Fixes "unknown url type" for local assets)
-        if image_url.startswith("/mibot_assets"):
-            local_path = image_url.lstrip("/") # Convert /mibot_assets to mibot_assets
+        if image_url.startswith("/mibot_assets") or image_url.startswith("/static"):
+            # Ensure local asset paths map to the real disk folder directory matching app contexts
+            local_path = image_url.lstrip("/")
             if os.path.exists(local_path):
                 with open(local_path, "rb") as f:
                     return f.read()
-            logger.warning(f"Local file not found: {local_path}")
+            logger.warning(f"Local asset file not found on disk storage paths: {local_path}")
             return None
 
-        # 2. Handle Base64 Data URIs
         if image_url.startswith("data:image"):
             _, b64data = image_url.split(",", 1)
             return base64.b64decode(b64data)
 
-        # 3. Handle Remote URLs
         if image_url.startswith("http"):
             req = urllib.request.Request(
                 image_url,
@@ -298,12 +289,11 @@ def _fetch_image_bytes(image_url: Optional[str]) -> Optional[bytes]:
 
 
 def _guess_mime_type(image_url: Optional[str]) -> str:
-    """Guess image MIME type from URL extension or data URI header."""
     if not image_url:
         return "image/jpeg"
     if image_url.startswith("data:image/"):
         try:
-            return image_url.split(";")[0].split(":")[1]   # e.g. "image/png"
+            return image_url.split(";")[0].split(":")[1]
         except Exception:
             return "image/jpeg"
     url_lower = image_url.lower()
@@ -313,7 +303,7 @@ def _guess_mime_type(image_url: Optional[str]) -> str:
         return "image/gif"
     if url_lower.endswith(".webp"):
         return "image/webp"
-    return "image/jpeg"   # safe default
+    return "image/jpeg"
 
 
 # ── Core dispatch ─────────────────────────────────────────────────────────────
@@ -322,13 +312,10 @@ async def dispatch_alert(
     officer, cfg, robot_id, client_id, anomaly_id,
     anomaly_type, severity, description, image_url, image_data, db,
 ):
-    from datetime import datetime
     timestamp = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
     subject   = f"[{severity.upper()} ALERT] {anomaly_type} — Robot {robot_id}"
     
-    # Construction of the resolution URL
-    # Note: Ensure this domain matches your production environment
-    resolve_url = f"https://dashboard.mibot.pro/safety?anomaly={anomaly_id}"
+    resolve_url = f"https://qairosolution.com/safety?anomaly={anomaly_id}"
 
     plain = (
         f"MiBOT SAFETY ALERT\n\n"
@@ -341,7 +328,6 @@ async def dispatch_alert(
 
     sev_color = '#dc2626' if severity == 'High' else '#d97706' if severity == 'Medium' else '#2563eb'
 
-    # Image Tag logic for CID or External URL
     if image_data:
         img_tag = '<img src="cid:anomaly_image" style="margin-top:20px;width:100%;max-width:560px;border-radius:8px;display:block" alt="Anomaly capture" />'
     elif image_url:
@@ -349,7 +335,6 @@ async def dispatch_alert(
     else:
         img_tag = ''
 
-    # HTML Template Construction
     html = f"""
     <div style="font-family:sans-serif;max-width:600px;margin:auto;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden">
       <div style="background:{sev_color};padding:24px 32px">
@@ -377,12 +362,10 @@ async def dispatch_alert(
       </div>
     </div>"""
 
-    # SMS/WhatsApp Logic
     sms_text = f"[MiBOT {severity}] {anomaly_type} | {robot_id} | {description[:60]}... | Action: {resolve_url}"
     if image_url and not image_url.startswith("data:"):
         sms_text += f" | View Image: {image_url}"
 
-    # Dispatching based on officer preferences
     if officer.alert_email and officer.email:
         await _send_email_alert(
             officer, cfg, subject, html, plain,
@@ -395,6 +378,7 @@ async def dispatch_alert(
     
     if officer.alert_whatsapp and officer.whatsapp:
         await _send_whatsapp_alert(officer, cfg, sms_text, robot_id, client_id, anomaly_id, db)
+
 
 # ── SMTP sender ───────────────────────────────────────────────────────────────
 
@@ -409,22 +393,18 @@ async def _send_smtp(
 ):
     def _send():
         if image_data:
-            # FIX 3 (cont): Build a multipart/related message so the CID image
-            # is embedded as an attachment that renders inline.
             outer = MIMEMultipart("related")
             outer["Subject"] = subject
             outer["From"]    = f"{cfg.sender_name} <{cfg.smtp_user}>"
             outer["To"]      = to_email
 
-            # Alternative part (plain + html)
             alt = MIMEMultipart("alternative")
             alt.attach(MIMEText(plain, "plain"))
             alt.attach(MIMEText(html,  "html"))
             outer.attach(alt)
 
-            # Inline image attachment with CID
             mime_type = _guess_mime_type(image_url)
-            subtype   = mime_type.split("/")[1]          # e.g. "jpeg"
+            subtype   = mime_type.split("/")[1]
             img_part  = MIMEImage(image_data, _subtype=subtype)
             img_part.add_header("Content-ID",          "<anomaly_image>")
             img_part.add_header("Content-Disposition", "inline", filename=f"anomaly.{subtype}")
@@ -432,7 +412,6 @@ async def _send_smtp(
 
             msg = outer
         else:
-            # No image — simple alternative message
             msg = MIMEMultipart("alternative")
             msg["Subject"] = subject
             msg["From"]    = f"{cfg.sender_name} <{cfg.smtp_user}>"
@@ -440,25 +419,31 @@ async def _send_smtp(
             msg.attach(MIMEText(plain, "plain"))
             msg.attach(MIMEText(html,  "html"))
 
-        with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port) as s:
-            s.ehlo()
-            if cfg.use_tls:
-                s.starttls()
-            s.login(cfg.smtp_user, cfg.smtp_pass)
-            s.sendmail(cfg.smtp_user, to_email, msg.as_string())
+        if int(cfg.smtp_port) == 465:
+            with smtplib.SMTP_SSL(cfg.smtp_host, cfg.smtp_port, timeout=15) as s:
+                s.login(cfg.smtp_user, cfg.smtp_pass)
+                s.sendmail(cfg.smtp_user, to_email, msg.as_string())
+        else:
+            with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=15) as s:
+                s.ehlo()
+                if cfg.use_tls:
+                    s.starttls()
+                s.login(cfg.smtp_user, cfg.smtp_pass)
+                s.sendmail(cfg.smtp_user, to_email, msg.as_string())
 
-    await asyncio.get_event_loop().run_in_executor(None, _send)
+    # ✅ FIXED INDENTATION: Moved these lines out of the inner synchronous '_send' scope 
+    # so the asynchronous running loop executes the function on a worker thread pool.
+    loop = asyncio.get_running_loop()
+    await loop.run_in_executor(None, _send)
 
 
 async def _send_email_alert(officer, cfg, subject, html, plain, robot_id, client_id, anomaly_id, image_data, image_url, db):
     status = "sent"
     error = None
-    
     try:
         if not cfg or not cfg.smtp_host or not cfg.smtp_user or not cfg.smtp_pass:
-            raise Exception("SMTP not configured for this client")
+            raise Exception("SMTP config fields are incomplete")
 
-        # Reuse the robust _send_smtp function already in your file
         await _send_smtp(
             cfg=cfg,
             to_email=officer.email,
@@ -468,15 +453,14 @@ async def _send_email_alert(officer, cfg, subject, html, plain, robot_id, client
             image_data=image_data,
             image_url=image_url
         )
-        logger.info(f"EMAIL sent to {officer.email}")
-
+        logger.info(f"EMAIL sent cleanly to {officer.email}")
     except Exception as e:
         status = "failed"
         error = str(e)
         logger.error(f"EMAIL failed for {officer.email}: {e}")
 
-    # Log results to DB for debugging
     _log_alert(db, "email", officer, robot_id, client_id, anomaly_id, subject, plain, status, error)
+
 
 async def _send_sms_alert(officer, cfg, text, robot_id, client_id, anomaly_id, db):
     status = "sent"
@@ -487,7 +471,8 @@ async def _send_sms_alert(officer, cfg, text, robot_id, client_id, anomaly_id, d
             def _t():
                 TC(cfg.twilio_sid, cfg.twilio_token).messages.create(
                     body=text, from_=cfg.twilio_from, to=officer.phone)
-            await asyncio.get_event_loop().run_in_executor(None, _t)
+            loop = asyncio.get_running_loop()
+            await loop.run_in_executor(None, _t)
         else:
             gsm_port = os.getenv("GSM_PORT")
             if not gsm_port:
@@ -499,69 +484,75 @@ async def _send_sms_alert(officer, cfg, text, robot_id, client_id, anomaly_id, d
                         ser.write((c + "\r\n").encode()); _time.sleep(w)
                     cmd("AT"); cmd("AT+CMGF=1"); cmd(f'AT+CMGS="{officer.phone}"', 1.0)
                     ser.write((text + chr(26)).encode()); _time.sleep(3)
-            await asyncio.get_event_loop().run_in_executor(None, _gsm)
+            loop = asyncio.get_running_loop()
+            await loop.run_in_executor(None, _gsm)
     except Exception as e:
-        status = "failed"; error = str(e)
+        status = "failed"
+        error = str(e)
     _log_alert(db, "sms", officer, robot_id, client_id, anomaly_id, None, text, status, error)
 
 
 async def _send_whatsapp_alert(officer, cfg, text, robot_id, client_id, anomaly_id, db):
-    status = "sent"; error = None
+    status = "sent"
+    error = None
     try:
         if not cfg or not cfg.twilio_sid:
-            raise Exception("Twilio not configured")
+            raise Exception("Twilio credentials not configured")
         from twilio.rest import Client as TC
         def _t():
             TC(cfg.twilio_sid, cfg.twilio_token).messages.create(
                 body=text,
                 from_=cfg.twilio_wa_from or "whatsapp:+14155238886",
                 to=f"whatsapp:{officer.whatsapp}")
-        await asyncio.get_event_loop().run_in_executor(None, _t)
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(None, _t)
     except Exception as e:
-        status = "failed"; error = str(e)
+        status = "failed"
+        error = str(e)
     _log_alert(db, "whatsapp", officer, robot_id, client_id, anomaly_id, None, text, status, error)
 
 
 def _log_alert(db, channel, officer, robot_id, client_id, anomaly_id, subject, message, status, error):
-    """Logs the alert attempt to the database."""
+    """Safely logs alert outcomes without throwing keyword schema crashes."""
     try:
         recipient = {"email": officer.email, "phone": officer.phone, "whatsapp": officer.whatsapp}.get(channel, "")
-        log_entry = AlertLog(
-            anomaly_id=anomaly_id,
-            robot_id=robot_id,
-            client_id=client_id,
-            officer_id=officer.id,
-            channel=channel,
-            recipient=recipient,
-            subject=subject,
-            message=message,
-            status=status,
-            error_message=error,
-            timestamp=datetime.utcnow()
-        )
+        
+        log_args = {
+            "anomaly_id": anomaly_id,
+            "robot_id": robot_id,
+            "client_id": client_id,
+            "officer_id": officer.id,
+            "channel": channel,
+            "recipient": recipient,
+            "subject": subject,
+            "message": message,
+            "status": status,
+            "sent_at": datetime.utcnow()
+        }
+        
+        if hasattr(AlertLog, 'error_message'):
+            log_args['error_message'] = error
+        elif hasattr(AlertLog, 'error_detail'):
+            log_args['error_detail'] = error
+            
+        log_entry = AlertLog(**log_args)
         db.add(log_entry)
         db.commit()
     except Exception as e:
-        logger.error(f"Failed to log alert: {e}")
+        logger.error(f"Fallback logger completely failed to commit: {e}")
 
 
 @router.post("/resolve/{anomaly_id}")
 async def resolve_anomaly(anomaly_id: int, req: ResolutionRequest, db: Session = Depends(get_db)):
-    # 1. Find the anomaly
-    # Note: Ensure you have an 'Anomalies' model in your models
     from app.models import Anomaly 
     
     anomaly = db.query(Anomaly).filter(Anomaly.id == anomaly_id).first()
     if not anomaly:
         raise HTTPException(status_code=404, detail="Anomaly not found")
 
-    # 2. Update status (Assuming your DB has these fields)
     anomaly.status = "resolved"
     anomaly.resolution_message = req.message
     anomaly.resolved_at = datetime.utcnow()
     
-    # 3. If there is a resolution image, you might want to save it
-    # For now, we'll just commit the message and status
     db.commit()
-    
     return {"status": "success", "message": f"Anomaly {anomaly_id} resolved"}

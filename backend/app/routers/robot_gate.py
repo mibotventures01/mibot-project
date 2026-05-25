@@ -17,7 +17,7 @@ def activate_robot(request: Request, payload: dict, db: Session = Depends(databa
             detail="robot_id and code are required"
         )
 
-    # 1. Verify Assignment & Security Key
+    # 1. Verify incoming string key matches registered activation code
     assignment = db.query(RobotAssignment).filter(
         RobotAssignment.robot_id        == rid,
         RobotAssignment.activation_code == code,
@@ -26,58 +26,62 @@ def activate_robot(request: Request, payload: dict, db: Session = Depends(databa
     if not assignment:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, 
-            detail="Invalid Robot ID or Security Key"
+            detail="Invalid Robot ID or System Security Activation Key Reference"
         )
 
-    # 2. Fetch AI Allocation (Safe property extraction)
-    weights_url_path = "static/models/weights.pt"
-    custom_script = ""
-    vlm_model_tag = None
-    
+    # ── FIX: LOOK UP DYNAMIC ALLOCATION VIA THE ASSIGNMENT PROPERTIES ──
+    # This securely steps from string identity down to actual mapped database references
     allocation = db.query(models.AIAllocation).filter(
         models.AIAllocation.robot_id == rid
     ).first()
 
-    if allocation:
-        # ── FIXED LAYER: Dynamic attribute check matching your DB schema ──
-        # If your table uses 'anomaly_model_id', read that. Otherwise fallback to standard 'model_id'.
-        target_model_id = None
-        if hasattr(allocation, 'anomaly_model_id'):
-            target_model_id = allocation.anomaly_model_id
-        elif hasattr(allocation, 'model_id'):
-            target_model_id = allocation.model_id
-
-        # --- Handle Anomaly/YOLO Model Slot ---
-        if target_model_id:
-            anomaly_model = db.query(models.AIModel).filter(
-                models.AIModel.id == target_model_id
+    # Fallback to query by relation if needed
+    if not allocation:
+        # Cross check if there is an assignment linking the robot object name
+        robot_obj = db.query(models.Robot).filter(models.Robot.name == rid).first()
+        if robot_obj:
+            allocation = db.query(models.AIAllocation).filter(
+                models.AIAllocation.robot_id == str(robot_obj.id)
             ).first()
-            
+
+    weights_url_path = "static/models/weights.pt"
+    script_download_url = None
+    vlm_model_tag = None
+    base_url = str(request.base_url).rstrip("/")
+
+    if allocation:
+        target_model_id = getattr(allocation, 'anomaly_model_id', None) or getattr(allocation, 'model_id', None)
+
+        if target_model_id:
+            anomaly_model = db.query(models.AIModel).filter(models.AIModel.id == target_model_id).first()
             if anomaly_model:
                 if anomaly_model.file_path and anomaly_model.file_path != "REMOTE":
                     filename = os.path.basename(anomaly_model.file_path)
                     weights_url_path = f"static/models/{filename}"
                 
-                custom_script = anomaly_model.class_labels or ""
+                if anomaly_model.class_labels:
+                    script_filename = os.path.basename(anomaly_model.class_labels)
+                    script_download_url = f"{base_url}/uploads/scripts/{script_filename}"
 
-        # --- Handle VLM Model Slot (Safe check if attribute exists) ---
         if hasattr(allocation, 'vlm_model_id') and allocation.vlm_model_id:
-            vlm_model = db.query(models.AIModel).filter(
-                models.AIModel.id == allocation.vlm_model_id
-            ).first()
-            
+            vlm_model = db.query(models.AIModel).filter(models.AIModel.id == allocation.vlm_model_id).first()
             if vlm_model:
                 vlm_model_tag = getattr(vlm_model, 'tags', None)
 
-    # 3. Update Robot Status
+    # Update state matrices 
     assignment.is_activated    = True
     assignment.dataset_status  = "active"
+    
+    # Force state update on the core Robot profile table row so the dashboard turns green instantly
+    robot_profile = db.query(models.Robot).filter(models.Robot.id == assignment.robot_id).first()
+    if robot_profile:
+        robot_profile.is_online = True
+        robot_profile.status = "Active"
+
     db.commit()
 
-    base_url = str(request.base_url).rstrip("/")
-    print(f"GATE: Robot [{rid}] authenticated successfully.")
+    print(f"GATE: System Edge Module Core Frame [{rid}] matched and verified successfully.")
 
-    # 4. Return Full Configuration Package
     return {
         "status": "success",
         "robot_id": rid,
@@ -85,7 +89,7 @@ def activate_robot(request: Request, payload: dict, db: Session = Depends(databa
         "config": {
             "telemetry_channel": rid,
             "weights_url": f"{base_url}/{weights_url_path}",
-            "anomaly_script": custom_script,
+            "anomaly_script_url": script_download_url, 
             "vlm_model": vlm_model_tag
         }
     }
